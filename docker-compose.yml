@@ -1,0 +1,68 @@
+name: lomi-doc-review
+
+x-app-env: &app-env
+  DATABASE_URL: postgresql://lomi:lomi@postgres:5432/lomi
+  REDIS_URL: redis://redis:6379
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
+  PRISMA_HIDE_UPDATE_MESSAGE: "1"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: lomi
+      POSTGRES_PASSWORD: lomi
+      POSTGRES_DB: lomi
+    ports: ["5433:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lomi -d lomi"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6380:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # One-shot: apply migrations, then seed v1 of each fixture document.
+  migrate:
+    build: { context: ., target: app }
+    environment: *app-env
+    command: sh -c "pnpm --filter @lomi/db migrate:deploy && pnpm --filter @lomi/db seed"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    build: { context: ., target: app }
+    environment: *app-env
+    command: node apps/api/dist/main.js
+    ports: ["3000:3000"]
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  worker:
+    build: { context: ., target: app }
+    environment: *app-env
+    command: node apps/worker/dist/main.js
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  web:
+    build: { context: ., target: web }
+    ports: ["8080:80"]
+    restart: unless-stopped
+    depends_on: [api]
+
+volumes:
+  pgdata:

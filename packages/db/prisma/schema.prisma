@@ -1,0 +1,141 @@
+// Postgres is the system of record. See DECISIONS.md #4–#7.
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum VersionStatus {
+  queued
+  extracting
+  extracted
+  failed
+}
+
+enum RunStatus {
+  running
+  succeeded
+  failed
+  fenced // a newer claim owns the version; this run's result was discarded
+}
+
+enum ReviewState {
+  pending
+  approved
+  corrected
+}
+
+enum ReviewAction {
+  approve
+  correct
+}
+
+enum Comparison {
+  new       // no previous extracted version
+  unchanged // evidence unchanged vs previous version
+  changed   // evidence or value changed (or a gap on either side)
+}
+
+model Document {
+  id        String            @id @default(uuid())
+  type      String
+  title     String
+  createdAt DateTime          @default(now())
+  versions  DocumentVersion[]
+}
+
+/// One uploaded PDF. Current version of a document = highest `version`.
+model DocumentVersion {
+  id          String        @id @default(uuid())
+  documentId  String
+  document    Document      @relation(fields: [documentId], references: [id])
+  version     Int
+  fileName    String
+  pdf         Bytes
+  sha256      String
+  /// Parsed once, then immutable: evidence for version N is always checked against N's text.
+  parsedText  String?
+  status      VersionStatus @default(queued)
+  attempts    Int           @default(0)
+  /// Worker lease; an `extracting` row whose lease expired is reclaimable.
+  leaseUntil  DateTime?
+  /// Fencing token: id of the ExtractionRun currently allowed to finalize.
+  activeRunId String?
+  error       String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  extractedAt DateTime?
+
+  runs   ExtractionRun[]
+  values ExtractedValue[]
+
+  @@unique([documentId, version])
+  @@index([status])
+}
+
+/// Every LLM attempt, kept for debugging (prompt + raw response).
+model ExtractionRun {
+  id          String          @id @default(uuid())
+  versionId   String
+  version     DocumentVersion @relation(fields: [versionId], references: [id])
+  attempt     Int
+  status      RunStatus       @default(running)
+  model       String?
+  prompt      String?
+  rawResponse String?
+  error       String?
+  startedAt   DateTime        @default(now())
+  finishedAt  DateTime?
+
+  @@index([versionId])
+}
+
+/// Immutable LLM output (after evidence validation). Human decisions live in Review.
+model ExtractedValue {
+  id              String          @id @default(uuid())
+  versionId       String
+  version         DocumentVersion @relation(fields: [versionId], references: [id])
+  runId           String
+  field           String
+  fieldType       String
+  /// Canonical value; null = gap
+  value           String?
+  evidence        String?
+  evidenceStart   Int?
+  evidenceEnd     Int?
+  gapReason       String?
+  comparison      Comparison
+  /// Same field in the previous extracted version (for "what changed")
+  previousValueId String?
+  previousValue   ExtractedValue? @relation("previous", fields: [previousValueId], references: [id])
+  nextValues      ExtractedValue[] @relation("previous")
+  /// Denormalized cache of the latest review (written in the same tx as the review)
+  reviewState     ReviewState     @default(pending)
+  /// True while the latest review is one carried over from the previous version
+  carriedOver     Boolean         @default(false)
+  createdAt       DateTime        @default(now())
+  reviews         Review[]
+
+  @@unique([versionId, field])
+}
+
+/// Append-only review log. Effective value = latest review's correctedValue ?? value.
+model Review {
+  id                  String         @id @default(uuid())
+  valueId             String
+  value               ExtractedValue @relation(fields: [valueId], references: [id])
+  action              ReviewAction
+  correctedValue      String?
+  note                String?
+  carriedFromReviewId String?
+  carriedFrom         Review?        @relation("carried", fields: [carriedFromReviewId], references: [id])
+  carriedTo           Review[]       @relation("carried")
+  createdAt           DateTime       @default(now())
+
+  @@index([valueId, createdAt])
+}

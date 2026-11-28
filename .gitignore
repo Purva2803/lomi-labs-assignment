@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.turbo/
+.env
+*.log
+coverage/
+.DS_Store
+
+# Coding-agent session logs: submitted via a public Gist, never committed
+/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*.txt
+*.jsonl

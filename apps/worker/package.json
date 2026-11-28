@@ -1,0 +1,27 @@
+{
+  "name": "@lomi/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src test",
+    "dev": "tsx watch src/main.ts",
+    "test": "vitest run --dir src --passWithNoTests",
+    "test:integration": "vitest run --dir test --no-file-parallelism"
+  },
+  "dependencies": {
+    "@lomi/core": "workspace:*",
+    "@lomi/db": "workspace:*",
+    "bullmq": "5.25.0",
+    "ioredis": "5.4.1",
+    "openai": "4.73.0",
+    "unpdf": "0.12.1",
+    "zod": "3.23.8"
+  },
+  "devDependencies": {
+    "tsx": "4.19.2"
+  }
+}
